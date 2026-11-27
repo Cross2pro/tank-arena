@@ -200,11 +200,15 @@ const INDEX_HTML = `<!doctype html>
   .btn-row .btn + .btn { margin-top: 0; }
   .foot-tip { margin-top: 12px; font-size: 11px; color: var(--muted); line-height: 1.5; }
 
-  /* 移动端触屏虚拟摇杆与开火键 */
+  /* 移动端触屏控制层（支持「虚拟摇杆」与「左手移动+右手旋转射击」双布局） */
   .touch-layer {
     position: fixed; inset: 0; pointer-events: none; z-index: 30; display: none;
   }
   .touch-layer.visible { display: block; }
+  .layout-group { position: absolute; inset: 0; pointer-events: none; display: none; }
+  .layout-group.active { display: block; }
+
+  /* 布局 1：虚拟摇杆 */
   .joy-zone {
     position: absolute; left: max(14px, env(safe-area-inset-left)); bottom: max(16px, env(safe-area-inset-bottom));
     width: 156px; height: 156px; pointer-events: auto; touch-action: none;
@@ -231,6 +235,47 @@ const INDEX_HTML = `<!doctype html>
   }
   .fire-btn small { font-size: 10px; opacity: 0.88; letter-spacing: 0.5px; }
   .fire-btn.pressed { transform: scale(0.92); background: rgba(185, 28, 28, 0.96); }
+
+  /* 布局 2：左手移动（前进/倒车）+ 右手旋转（左转/右转）与射击 */
+  .split-move-pad {
+    position: absolute; left: max(16px, env(safe-area-inset-left)); bottom: max(16px, env(safe-area-inset-bottom));
+    width: 92px; height: 176px; pointer-events: auto; touch-action: none;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .pad-key {
+    flex: 1; border-radius: 16px;
+    background: rgba(255, 255, 255, 0.86); border: 2px solid rgba(30, 41, 59, 0.42);
+    color: var(--ink); font-weight: 900; font-size: 15px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12); pointer-events: none;
+    transition: background .06s, transform .06s;
+  }
+  .pad-key small { font-size: 10px; color: var(--sub); font-weight: 700; margin-top: 2px; }
+  .pad-key.active-fwd { background: rgba(22, 163, 74, 0.28); border-color: #16a34a; transform: scale(0.96); }
+  .pad-key.active-rev { background: rgba(217, 119, 6, 0.28); border-color: #d97706; transform: scale(0.96); }
+  .pad-key.active-turn { background: rgba(37, 99, 235, 0.26); border-color: #2563eb; transform: scale(0.96); }
+
+  .split-right-cluster {
+    position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom));
+    display: flex; flex-direction: column; align-items: flex-end; gap: 10px; pointer-events: none;
+  }
+  .split-fire-btn {
+    position: static; width: 88px; height: 88px; font-size: 18px;
+  }
+  .split-turn-pad {
+    width: 188px; height: 80px; pointer-events: auto; touch-action: none;
+    display: flex; gap: 10px;
+  }
+
+  .ctrl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0 14px; }
+  .ctrl-pill {
+    padding: 8px 6px; border-radius: 8px; border: 1.5px solid var(--border);
+    background: #f8fafc; color: var(--ink); font-weight: 800; font-size: 12px; cursor: pointer;
+    line-height: 1.35;
+  }
+  .ctrl-pill small { display: block; font-size: 10px; font-weight: 600; color: var(--muted); }
+  .ctrl-pill.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .ctrl-pill.active small { color: #cbd5e1; }
 
   /* 手机端窄屏/竖屏自动切为紧凑布局 */
   @media (max-width: 900px) {
@@ -293,10 +338,27 @@ const INDEX_HTML = `<!doctype html>
 
 <!-- 触屏控制层 -->
 <div class="touch-layer" id="touchLayer">
-  <div class="joy-zone" id="joyZone">
-    <div class="joy-base" id="joyBase"><div class="joy-knob" id="joyKnob"></div></div>
+  <!-- 布局 1：单摇杆 + 开火 -->
+  <div class="layout-group active" id="joyGroup">
+    <div class="joy-zone" id="joyZone">
+      <div class="joy-base" id="joyBase"><div class="joy-knob" id="joyKnob"></div></div>
+    </div>
+    <div class="fire-btn" id="fireBtn">开火<small>FIRE</small></div>
   </div>
-  <div class="fire-btn" id="fireBtn">开火<small>FIRE</small></div>
+  <!-- 布局 2：左手前进/倒车 + 右手左转/右转 & 开火 -->
+  <div class="layout-group" id="splitGroup">
+    <div class="split-move-pad" id="splitMovePad">
+      <div class="pad-key" id="keyFwd">▲ 前进<small>可上下滑动</small></div>
+      <div class="pad-key" id="keyRev">▼ 倒车<small>REV</small></div>
+    </div>
+    <div class="split-right-cluster">
+      <div class="fire-btn split-fire-btn" id="splitFireBtn">开火<small>FIRE</small></div>
+      <div class="split-turn-pad" id="splitTurnPad">
+        <div class="pad-key" id="keyLeft">↺ 左转<small>可左右滑</small></div>
+        <div class="pad-key" id="keyRight">右转 ↻<small>精准瞄准</small></div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <!-- 大厅弹窗 -->
@@ -312,6 +374,12 @@ const INDEX_HTML = `<!doctype html>
       <button class="diff-pill" data-diff="hard">精英 AI</button>
       <button class="diff-pill" data-diff="master">宗师 FSM</button>
       <button class="diff-pill active rl" data-diff="neural">绝境 RL</button>
+    </div>
+
+    <div style="font-size:12px;font-weight:800;color:var(--sub);text-align:left">手机触屏操控布局（局内顶部按钮也可一键切换）</div>
+    <div class="ctrl-grid" id="ctrlGrid">
+      <button class="ctrl-pill active" data-layout="joystick">单摇杆模式<small>左下摇杆 + 右下开火</small></button>
+      <button class="ctrl-pill" data-layout="split">分体双操（精准反弹）<small>左手前进倒车 + 右手旋转射击</small></button>
     </div>
 
     <button class="btn primary" id="btnStartPrimary">开始新手教学（首次推荐）</button>
@@ -374,6 +442,7 @@ let mode = 'lobby';
 let difficulty = 'neural';
 let showDebug = false;
 let showTouch = isTouchCapable;
+let touchLayout = localStorage.getItem('tank_arena_touch_layout') === 'split' ? 'split' : 'joystick';
 let engine = null;
 let tutorial = null;
 let ais = new Map();
@@ -392,13 +461,27 @@ window.addEventListener('keydown', (e) => {
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 
-// 虚拟摇杆 + 开火触控
+// 虚拟摇杆 + 分体双操触控
+const joyGroup = document.getElementById('joyGroup');
+const splitGroup = document.getElementById('splitGroup');
 const joyZone = document.getElementById('joyZone');
 const joyBase = document.getElementById('joyBase');
 const joyKnob = document.getElementById('joyKnob');
 const fireBtn = document.getElementById('fireBtn');
+const splitFireBtn = document.getElementById('splitFireBtn');
+const splitMovePad = document.getElementById('splitMovePad');
+const splitTurnPad = document.getElementById('splitTurnPad');
+const keyFwd = document.getElementById('keyFwd');
+const keyRev = document.getElementById('keyRev');
+const keyLeft = document.getElementById('keyLeft');
+const keyRight = document.getElementById('keyRight');
+
 let joyPointerId = null;
 let stickX = 0, stickY = 0;
+let movePointerId = null;
+let turnPointerId = null;
+let splitMoveVal = 0;
+let splitTurnVal = 0;
 let touchFireHeld = false;
 const JOY_MAX = 48;
 
@@ -435,27 +518,117 @@ joyZone.addEventListener('pointermove', (e) => {
 joyZone.addEventListener('pointerup', (e) => { if (e.pointerId === joyPointerId) resetJoy(); });
 joyZone.addEventListener('pointercancel', (e) => { if (e.pointerId === joyPointerId) resetJoy(); });
 
-fireBtn.addEventListener('pointerdown', (e) => {
+// 分体双操：左手前进/倒车（点按或上下滑动无缝过渡）
+function updateSplitMove(cy) {
+  const rect = splitMovePad.getBoundingClientRect();
+  const rel = ((rect.top + rect.height * 0.5) - cy) / (rect.height * 0.42); // 上正下负
+  splitMoveVal = Math.abs(rel) < 0.14 ? 0 : Math.max(-1, Math.min(1, rel));
+  keyFwd.classList.toggle('active-fwd', splitMoveVal > 0.14);
+  keyRev.classList.toggle('active-rev', splitMoveVal < -0.14);
+}
+function resetSplitMove() {
+  movePointerId = null;
+  splitMoveVal = 0;
+  keyFwd.classList.remove('active-fwd');
+  keyRev.classList.remove('active-rev');
+}
+splitMovePad.addEventListener('pointerdown', (e) => {
   e.preventDefault();
-  touchFireHeld = true;
-  fireQueued = true;
-  fireBtn.classList.add('pressed');
+  movePointerId = e.pointerId;
+  splitMovePad.setPointerCapture(e.pointerId);
+  updateSplitMove(e.clientY);
 });
-const endFire = () => { touchFireHeld = false; fireBtn.classList.remove('pressed'); };
-fireBtn.addEventListener('pointerup', endFire);
-fireBtn.addEventListener('pointercancel', endFire);
-fireBtn.addEventListener('pointerleave', endFire);
+splitMovePad.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== movePointerId) return;
+  e.preventDefault();
+  updateSplitMove(e.clientY);
+});
+splitMovePad.addEventListener('pointerup', (e) => { if (e.pointerId === movePointerId) resetSplitMove(); });
+splitMovePad.addEventListener('pointercancel', (e) => { if (e.pointerId === movePointerId) resetSplitMove(); });
+
+// 分体双操：右手左转/右转（点按或左右滑动精准微调炮口）
+function updateSplitTurn(cx) {
+  const rect = splitTurnPad.getBoundingClientRect();
+  const rel = (cx - (rect.left + rect.width * 0.5)) / (rect.width * 0.42); // 左负右正
+  splitTurnVal = Math.abs(rel) < 0.12 ? 0 : Math.max(-1, Math.min(1, rel));
+  keyLeft.classList.toggle('active-turn', splitTurnVal < -0.12);
+  keyRight.classList.toggle('active-turn', splitTurnVal > 0.12);
+}
+function resetSplitTurn() {
+  turnPointerId = null;
+  splitTurnVal = 0;
+  keyLeft.classList.remove('active-turn');
+  keyRight.classList.remove('active-turn');
+}
+splitTurnPad.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  turnPointerId = e.pointerId;
+  splitTurnPad.setPointerCapture(e.pointerId);
+  updateSplitTurn(e.clientX);
+});
+splitTurnPad.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== turnPointerId) return;
+  e.preventDefault();
+  updateSplitTurn(e.clientX);
+});
+splitTurnPad.addEventListener('pointerup', (e) => { if (e.pointerId === turnPointerId) resetSplitTurn(); });
+splitTurnPad.addEventListener('pointercancel', (e) => { if (e.pointerId === turnPointerId) resetSplitTurn(); });
+
+// 开火按钮（两套布局共用）
+function bindFireButton(el) {
+  let firePid = null;
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    firePid = e.pointerId;
+    el.setPointerCapture(e.pointerId);
+    touchFireHeld = true;
+    fireQueued = true;
+    el.classList.add('pressed');
+  });
+  const endF = (e) => {
+    if (firePid !== null && e.pointerId !== firePid) return;
+    firePid = null;
+    touchFireHeld = false;
+    el.classList.remove('pressed');
+  };
+  el.addEventListener('pointerup', endF);
+  el.addEventListener('pointercancel', endF);
+}
+bindFireButton(fireBtn);
+bindFireButton(splitFireBtn);
 
 function syncButtons() {
   btnDebug.classList.toggle('active', showDebug);
   btnTouch.classList.toggle('active', showTouch);
+  btnTouch.textContent = !showTouch ? '触屏:关' : (touchLayout === 'split' ? '左移+右转射' : '单摇杆');
   btnSound.textContent = AudioService.inst.muted ? '音效:关' : '音效:开';
   const playable = mode === 'battle' || mode === 'tutorial';
   touchLayer.classList.toggle('visible', playable && showTouch);
+  joyGroup.classList.toggle('active', touchLayout === 'joystick');
+  splitGroup.classList.toggle('active', touchLayout === 'split');
+  document.querySelectorAll('#ctrlGrid .ctrl-pill').forEach((b) => {
+    b.classList.toggle('active', b.dataset.layout === touchLayout);
+  });
+  if (!playable || !showTouch) { resetJoy(); resetSplitMove(); resetSplitTurn(); }
 }
 function toggleDebug() { showDebug = !showDebug; syncButtons(); }
 btnDebug.onclick = toggleDebug;
-btnTouch.onclick = () => { showTouch = !showTouch; syncButtons(); };
+btnTouch.onclick = () => {
+  // 三态快捷切换：关闭 -> 单摇杆 -> 左移+右转射 -> 关闭
+  if (!showTouch) { showTouch = true; touchLayout = 'joystick'; }
+  else if (touchLayout === 'joystick') { touchLayout = 'split'; }
+  else { showTouch = false; }
+  localStorage.setItem('tank_arena_touch_layout', touchLayout);
+  syncButtons();
+};
+document.querySelectorAll('#ctrlGrid .ctrl-pill').forEach((btn) => {
+  btn.onclick = () => {
+    touchLayout = btn.dataset.layout;
+    showTouch = true;
+    localStorage.setItem('tank_arena_touch_layout', touchLayout);
+    syncButtons();
+  };
+});
 btnSound.onclick = () => { AudioService.inst.muted = !AudioService.inst.muted; syncButtons(); };
 document.getElementById('btnMenu').onclick = openLobby;
 document.getElementById('btnSkipTut').onclick = () => {
@@ -562,14 +735,19 @@ function readPlayerInput(tankAngle) {
   let fire = fireQueued || touchFireHeld || keys.has('Space') || keys.has('KeyJ');
   fireQueued = false;
 
-  if (move === 0 && turn === 0) {
-    const mag = Math.hypot(stickX, stickY);
-    if (mag >= 0.16) {
-      const targetAng = Math.atan2(stickY, stickX);
-      const diff = normalizeAngle(targetAng - tankAngle);
-      turn = Math.abs(diff) < 0.08 ? 0 : Math.max(-1, Math.min(1, diff * 2.4));
-      if (Math.abs(diff) < 1.1) move = Math.min(1, mag * 1.15) * Math.max(0.25, Math.cos(diff));
-      else if (Math.abs(diff) > 2.35 && mag < 0.72) move = -0.7;
+  if (move === 0 && turn === 0 && showTouch) {
+    if (touchLayout === 'split') {
+      move = splitMoveVal;
+      turn = splitTurnVal;
+    } else {
+      const mag = Math.hypot(stickX, stickY);
+      if (mag >= 0.16) {
+        const targetAng = Math.atan2(stickY, stickX);
+        const diff = normalizeAngle(targetAng - tankAngle);
+        turn = Math.abs(diff) < 0.08 ? 0 : Math.max(-1, Math.min(1, diff * 2.4));
+        if (Math.abs(diff) < 1.1) move = Math.min(1, mag * 1.15) * Math.max(0.25, Math.cos(diff));
+        else if (Math.abs(diff) > 2.35 && mag < 0.72) move = -0.7;
+      }
     }
   }
   return { move, turn, fire };
@@ -765,7 +943,13 @@ function loop(now) {
 
     if (prompt) {
       tutTitle.textContent = prompt.completed ? prompt.title + ' ✔ 完成！' : prompt.title;
-      tutHint.textContent = showTouch ? prompt.hintTouch : prompt.hintDesktop;
+      const splitHints = {
+        move: '左手按住/上下滑动【前进/倒车】，右手按【左转/右转】微调方向，开进绿色光圈！',
+        shoot: '右手【左转/右转】精准对准右侧标靶，点击右上【开火】摧毁它！',
+        ricochet: '右手微调角度沿金色虚线朝上墙斜射，用墙壁反弹击毁墙后标靶（小心自己子弹反弹也会伤自己！）',
+        spar: '左手控制进退躲弹，右手旋转精准锁敌并开火，击败训练 AI 即可开战！',
+      };
+      tutHint.textContent = showTouch ? (touchLayout === 'split' ? (splitHints[prompt.stage] || prompt.hintTouch) : prompt.hintTouch) : prompt.hintDesktop;
       statusLine.textContent = \`新手训练营 · 步骤 \${prompt.stepIndex}/\${prompt.totalSteps}\`;
       roundToast.style.display = 'none';
     } else {

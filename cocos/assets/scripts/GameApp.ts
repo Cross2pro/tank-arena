@@ -38,7 +38,7 @@ import { TacticalAIController } from './game/TacticalAI';
 import { TankArenaEngine } from './game/TankArenaEngine';
 import { TutorialManager } from './game/TutorialManager';
 import { ArenaRenderer } from './render/ArenaRenderer';
-import { TouchControls } from './ui/TouchControls';
+import { TouchControls, TouchLayoutMode } from './ui/TouchControls';
 import { SimpleButton, UI_PAL, c3, drawCard, mkButton, mkLabel, mkNode } from './ui/UiKit';
 
 const { ccclass } = _decorator;
@@ -62,6 +62,7 @@ export class GameApp extends Component {
     private difficulty: AIDifficulty = 'neural';
     private showAIDebug = false;
     private showTouchPad = false;
+    private touchLayout: TouchLayoutMode = 'joystick';
 
     // 仿真与控制器
     private engine: TankArenaEngine | null = null;
@@ -101,9 +102,11 @@ export class GameApp extends Component {
         this.arenaGfx = this.node.getComponent(Graphics) || this.node.addComponent(Graphics);
         this.metrics = SafeAreaService.inst.measure();
         this.showTouchPad = this.metrics.isTouchDevice;
+        const savedLayout = StorageService.inst.getString('touch_layout', 'joystick');
+        this.touchLayout = savedLayout === 'split' ? 'split' : 'joystick';
 
         this.hudRoot = mkNode('HudRoot', this.node, this.metrics.W, this.metrics.H, 0, 0);
-        this.touchControls = new TouchControls(this.node, this.metrics.W, this.metrics.H);
+        this.touchControls = new TouchControls(this.node, this.metrics.W, this.metrics.H, this.touchLayout);
         this.overlayRoot = mkNode('OverlayRoot', this.node, this.metrics.W, this.metrics.H, 0, 0);
 
         this.buildHud();
@@ -206,17 +209,27 @@ export class GameApp extends Component {
         );
         this.touchBtn = mkButton(
             this.hudRoot,
-            this.showTouchPad ? '触屏摇杆: 开' : '触屏摇杆: 关',
+            this.getTouchBtnLabel(),
             224,
             38,
             rightX,
             H * 0.5 - 396,
             () => {
-                this.showTouchPad = !this.showTouchPad;
-                this.touchBtn.label.string = this.showTouchPad ? '触屏摇杆: 开' : '触屏摇杆: 关';
+                // 三态循环：关闭 -> 摇杆模式 -> 分体双操(左移+右转射) -> 关闭
+                if (!this.showTouchPad) {
+                    this.showTouchPad = true;
+                    this.touchLayout = 'joystick';
+                } else if (this.touchLayout === 'joystick') {
+                    this.touchLayout = 'split';
+                } else {
+                    this.showTouchPad = false;
+                }
+                this.touchControls.setMode(this.touchLayout);
+                StorageService.inst.setString('touch_layout', this.touchLayout);
+                this.touchBtn.label.string = this.getTouchBtnLabel();
                 this.syncTouchVisibility();
             },
-            { fill: UI_PAL.slateBtn, textColor: UI_PAL.dark, border: UI_PAL.border, fontSize: 15 },
+            { fill: UI_PAL.slateBtn, textColor: UI_PAL.dark, border: UI_PAL.border, fontSize: 14 },
         );
         mkButton(
             this.hudRoot,
@@ -276,6 +289,11 @@ export class GameApp extends Component {
         this.headerSubLb.node.setPosition(-90, H * 0.5 - 32, 0);
         this.headerTimerLb.node.setPosition(W * 0.5 - 305, H * 0.5 - 32, 0);
         this.scoreCardNode.setPosition(W * 0.5 - 134, H * 0.5 - 196, 0);
+    }
+
+    private getTouchBtnLabel(): string {
+        if (!this.showTouchPad) return '触屏操控: 关';
+        return this.touchLayout === 'split' ? '触屏: 左移+右转射' : '触屏: 虚拟摇杆';
     }
 
     private toggleAIDebug(): void {
@@ -699,7 +717,17 @@ export class GameApp extends Component {
             const p = this.tutorial.getPrompt();
             this.headerSubLb.string = `新手训练营 · 步骤 ${p.stepIndex}/${p.totalSteps}`;
             this.tutorialTitleLb.string = p.completed ? `${p.title} ✔ 完成！` : p.title;
-            this.tutorialHintLb.string = this.showTouchPad ? p.hintTouch : p.hintDesktop;
+            const splitHints: Record<string, string> = {
+                move: '左手按住/上下滑控制前进倒车，右手控制左右旋转，开进绿色光圈！',
+                shoot: '右手旋转精准对准右侧标靶，点击右上【开火】摧毁它！',
+                ricochet: '右手微调角度沿金色虚线朝上墙斜射，用墙壁反弹击毁墙后标靶（小心自伤！）',
+                spar: '左手控制进退躲弹，右手旋转锁敌并开火，击败训练 AI 即可开战！',
+            };
+            this.tutorialHintLb.string = this.showTouchPad
+                ? this.touchLayout === 'split'
+                    ? splitHints[p.stage] || p.hintTouch
+                    : p.hintTouch
+                : p.hintDesktop;
             return;
         }
 
