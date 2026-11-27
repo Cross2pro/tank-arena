@@ -1,18 +1,16 @@
 /**
- * 移动端 / 微信小游戏触屏控制器（支持双布局随时切换）
+ * 移动端 / 微信小游戏触屏控制器（支持双摇杆与单摇杆随时切换）
  *
- * 布局 1 - 'joystick'（单摇杆模式）：
- *   左下虚拟摇杆（自动平滑转向并前进） + 右下大号开火键
+ * 布局 1 - 'split'（双摇杆模式，推荐默认）：
+ *   左摇杆控制 360° 自由移动（moveX / moveY） +
+ *   右摇杆控制炮口方向（aimAngle，指哪打哪立即瞬转） +
+ *   独立射击键（FIRE）
  *
- * 布局 2 - 'split'（分体双操模式）：
- *   左手前进/倒车滑槽（支持点按或上下滑动无缝切换前进与倒车） +
- *   右手左转/右转微调区（支持点按或左右滑动精准微调炮口反弹角）+ 右手开火键
- *
- * 公平性约束：两种布局均只输出标准 TankInput { move, turn, fire }，严格受 TANK_STATS 约束。
+ * 布局 2 - 'joystick'（单摇杆模式）：
+ *   左下虚拟摇杆（指哪打哪瞬转并前进） + 右下大号开火键
  */
 import { Color, EventTouch, Graphics, Node, UITransform, Vec2, Vec3 } from 'cc';
 import { TankInput } from '../GameTypes';
-import { normalizeAngle } from '../game/Ballistics';
 import { mkLabel, mkNode, UI_PAL } from './UiKit';
 
 export type TouchLayoutMode = 'joystick' | 'split';
@@ -30,7 +28,7 @@ export interface TouchLayoutConfig {
 }
 
 export const DEFAULT_TOUCH_LAYOUT: Readonly<TouchLayoutConfig> = Object.freeze({
-    mode: 'joystick',
+    mode: 'split',
     scale: 1.0,
     edgeInsetX: 0,
     bottomLiftY: 0,
@@ -39,51 +37,54 @@ export const DEFAULT_TOUCH_LAYOUT: Readonly<TouchLayoutConfig> = Object.freeze({
 
 export class TouchControls {
     public readonly root: Node;
-    private layoutMode: TouchLayoutMode = 'joystick';
+    private layoutMode: TouchLayoutMode = 'split';
     private cfg: TouchLayoutConfig = { ...DEFAULT_TOUCH_LAYOUT };
     private lastScreenW = 1280;
     private lastScreenH = 720;
 
-    // 布局 1：摇杆组
+    // 布局 1：单摇杆组
     private joyGroup: Node;
     private joyZone: Node;
     private joyGfx: Graphics;
     private joyFireBtn: Node;
     private joyFireGfx: Graphics;
 
-    // 布局 2：分体双操组（左手移动 + 右手旋转与开火）
+    // 布局 2：双摇杆组（左移动摇杆 + 右方向摇杆 + 独立射击键）
     private splitGroup: Node;
-    private movePad: Node;
-    private moveGfx: Graphics;
-    private turnPad: Node;
-    private turnGfx: Graphics;
+    private moveJoyZone: Node;
+    private moveJoyGfx: Graphics;
+    private aimJoyZone: Node;
+    private aimJoyGfx: Graphics;
     private splitFireBtn: Node;
     private splitFireGfx: Graphics;
 
-    // 摇杆状态
+    // 单摇杆状态
     private joyTouchId: number | null = null;
     private joyKnob = new Vec2(0, 0);
-    private readonly joyRadius = 64;
+    private readonly joyRadius = 62;
     private stickVec = new Vec2(0, 0);
 
-    // 分体双操状态（独立多点触控 ID）
+    // 双摇杆状态（完全独立的多点触控 ID）
     private moveTouchId: number | null = null;
-    private turnTouchId: number | null = null;
-    private splitMoveVal = 0; // [-1, 1]
-    private splitTurnVal = 0; // [-1, 1]
+    private moveKnob = new Vec2(0, 0);
+    private moveStickVec = new Vec2(0, 0);
+
+    private aimTouchId: number | null = null;
+    private aimKnob = new Vec2(0, 0);
+    private aimStickVec = new Vec2(0, 0);
 
     // 通用开火状态
     private fireTouchId: number | null = null;
     private fireHeld = false;
     private fireQueued = false;
 
-    constructor(parent: Node, screenW: number, screenH: number, initialMode: TouchLayoutMode = 'joystick') {
+    constructor(parent: Node, screenW: number, screenH: number, initialMode: TouchLayoutMode = 'split') {
         this.root = mkNode('TouchControls', parent, screenW, screenH, 0, 0);
         this.layoutMode = initialMode;
 
         // ---------- 布局 1：单摇杆 ----------
         this.joyGroup = mkNode('JoyGroup', this.root, screenW, screenH, 0, 0);
-        this.joyZone = mkNode('JoyZone', this.joyGroup, 240, 240, -screenW * 0.5 + 132, -screenH * 0.5 + 124);
+        this.joyZone = mkNode('JoyZone', this.joyGroup, 220, 220, -screenW * 0.5 + 132, -screenH * 0.5 + 124);
         this.joyGfx = this.joyZone.addComponent(Graphics);
 
         this.joyFireBtn = mkNode('JoyFireBtn', this.joyGroup, 116, 116, screenW * 0.5 - 110, -screenH * 0.5 + 112);
@@ -91,23 +92,18 @@ export class TouchControls {
         mkLabel(this.joyFireBtn, '开火', 24, [255, 255, 255], 0, 10, { bold: true });
         mkLabel(this.joyFireBtn, 'FIRE', 13, [254, 226, 226], 0, -16, { bold: true });
 
-        // ---------- 布局 2：分体双操（左手前后移动 + 右手左右旋转 & 开火） ----------
+        // ---------- 布局 2：双摇杆（左摇杆移动 + 右摇杆方向 + 独立射击键） ----------
         this.splitGroup = mkNode('SplitGroup', this.root, screenW, screenH, 0, 0);
 
-        // 左手前进/倒车竖向滑槽
-        this.movePad = mkNode('MovePad', this.splitGroup, 118, 220, -screenW * 0.5 + 94, -screenH * 0.5 + 138);
-        this.moveGfx = this.movePad.addComponent(Graphics);
-        mkLabel(this.movePad, '▲ 前进', 18, UI_PAL.dark, 0, 56, { bold: true });
-        mkLabel(this.movePad, '▼ 倒车', 18, UI_PAL.dark, 0, -56, { bold: true });
+        this.moveJoyZone = mkNode('MoveJoyZone', this.splitGroup, 220, 220, -screenW * 0.5 + 132, -screenH * 0.5 + 124);
+        this.moveJoyGfx = this.moveJoyZone.addComponent(Graphics);
+        mkLabel(this.moveJoyZone, '移动', 15, [22, 101, 52], 0, -82, { bold: true });
 
-        // 右手左右旋转横向滑槽
-        this.turnPad = mkNode('TurnPad', this.splitGroup, 232, 102, screenW * 0.5 - 148, -screenH * 0.5 + 78);
-        this.turnGfx = this.turnPad.addComponent(Graphics);
-        mkLabel(this.turnPad, '↺ 左转', 18, UI_PAL.dark, -58, 0, { bold: true });
-        mkLabel(this.turnPad, '右转 ↻', 18, UI_PAL.dark, 58, 0, { bold: true });
+        this.aimJoyZone = mkNode('AimJoyZone', this.splitGroup, 220, 220, screenW * 0.5 - 230, -screenH * 0.5 + 124);
+        this.aimJoyGfx = this.aimJoyZone.addComponent(Graphics);
+        mkLabel(this.aimJoyZone, '方向', 15, [29, 78, 216], 0, -82, { bold: true });
 
-        // 右手开火按钮（位于旋转键正上方偏右，拇指轻松兼顾旋转与射击）
-        this.splitFireBtn = mkNode('SplitFireBtn', this.splitGroup, 112, 112, screenW * 0.5 - 98, -screenH * 0.5 + 200);
+        this.splitFireBtn = mkNode('SplitFireBtn', this.splitGroup, 112, 112, screenW * 0.5 - 92, -screenH * 0.5 + 220);
         this.splitFireGfx = this.splitFireBtn.addComponent(Graphics);
         mkLabel(this.splitFireBtn, '开火', 23, [255, 255, 255], 0, 10, { bold: true });
         mkLabel(this.splitFireBtn, 'FIRE', 12, [254, 226, 226], 0, -15, { bold: true });
@@ -160,14 +156,14 @@ export class TouchControls {
         this.joyZone.setScale(new Vec3(s, s, 1));
         this.joyFireBtn.setScale(new Vec3(s, s, 1));
 
-        const moveX = (-screenW * 0.5 + 94 + insetX) * sign;
-        const turnX = (screenW * 0.5 - 148 - insetX) * sign;
-        const sFireX = (screenW * 0.5 - 98 - insetX) * sign;
-        this.movePad.setPosition(moveX, -screenH * 0.5 + 138 + liftY, 0);
-        this.turnPad.setPosition(turnX, -screenH * 0.5 + 78 + liftY, 0);
-        this.splitFireBtn.setPosition(sFireX, -screenH * 0.5 + 200 + liftY, 0);
-        this.movePad.setScale(new Vec3(s, s, 1));
-        this.turnPad.setScale(new Vec3(s, s, 1));
+        const moveX = (-screenW * 0.5 + 132 + insetX) * sign;
+        const aimX = (screenW * 0.5 - 230 - insetX) * sign;
+        const sFireX = (screenW * 0.5 - 92 - insetX) * sign;
+        this.moveJoyZone.setPosition(moveX, -screenH * 0.5 + 124 + liftY, 0);
+        this.aimJoyZone.setPosition(aimX, -screenH * 0.5 + 124 + liftY, 0);
+        this.splitFireBtn.setPosition(sFireX, -screenH * 0.5 + 220 + liftY, 0);
+        this.moveJoyZone.setScale(new Vec3(s, s, 1));
+        this.aimJoyZone.setScale(new Vec3(s, s, 1));
         this.splitFireBtn.setScale(new Vec3(s, s, 1));
     }
 
@@ -179,12 +175,14 @@ export class TouchControls {
     public reset(): void {
         this.joyTouchId = null;
         this.moveTouchId = null;
-        this.turnTouchId = null;
+        this.aimTouchId = null;
         this.fireTouchId = null;
         this.stickVec.set(0, 0);
         this.joyKnob.set(0, 0);
-        this.splitMoveVal = 0;
-        this.splitTurnVal = 0;
+        this.moveStickVec.set(0, 0);
+        this.moveKnob.set(0, 0);
+        this.aimStickVec.set(0, 0);
+        this.aimKnob.set(0, 0);
         this.fireHeld = false;
         this.fireQueued = false;
         this.redrawAll();
@@ -195,10 +193,24 @@ export class TouchControls {
         this.fireQueued = false;
 
         if (this.layoutMode === 'split') {
+            const moveMag = Math.hypot(this.moveStickVec.x, this.moveStickVec.y);
+            let moveX = 0;
+            let moveY = 0;
+            if (moveMag >= 0.12) {
+                const gain = Math.min(1, moveMag * 1.15);
+                moveX = (this.moveStickVec.x / moveMag) * gain;
+                // Cocos UI Y 轴向上，世界坐标 Y 轴向下
+                moveY = (-this.moveStickVec.y / moveMag) * gain;
+            }
+            const aimMag = Math.hypot(this.aimStickVec.x, this.aimStickVec.y);
+            const aimAngle = aimMag >= 0.12 ? Math.atan2(-this.aimStickVec.y, this.aimStickVec.x) : undefined;
             return {
-                move: this.splitMoveVal,
-                turn: this.splitTurnVal,
+                move: 0,
+                turn: 0,
                 fire,
+                moveX,
+                moveY,
+                aimAngle,
             };
         }
 
@@ -206,105 +218,85 @@ export class TouchControls {
         if (mag < 0.14) {
             return { move: 0, turn: 0, fire };
         }
-        // 指哪打哪：摇杆立即瞬转至所指方向（轻推 0.14~0.22 原地精准瞄准，继续推即全速前进）
         const aimAngle = Math.atan2(-this.stickVec.y, this.stickVec.x);
         const move = mag < 0.22 ? 0 : Math.min(1, (mag - 0.18) / 0.65);
         return { move, turn: 0, fire, aimAngle };
     }
 
-    private bindEvents(): void {
-        // 1. 摇杆事件
-        const updateStick = (e: EventTouch) => {
+    private bindStick(
+        zone: Node,
+        getId: () => number | null,
+        setId: (id: number | null) => void,
+        knob: Vec2,
+        vec: Vec2,
+        redraw: () => void,
+    ): void {
+        const update = (e: EventTouch) => {
             const uiPos = e.getUILocation();
-            const ut = this.joyZone.getComponent(UITransform);
+            const ut = zone.getComponent(UITransform);
             if (!ut) return;
             const local = ut.convertToNodeSpaceAR({ x: uiPos.x, y: uiPos.y, z: 0 } as any);
             const d = Math.hypot(local.x, local.y);
             const clamped = Math.min(d, this.joyRadius);
             const nx = d > 1e-4 ? local.x / d : 0;
             const ny = d > 1e-4 ? local.y / d : 0;
-            this.joyKnob.set(nx * clamped, ny * clamped);
-            this.stickVec.set((nx * clamped) / this.joyRadius, (ny * clamped) / this.joyRadius);
-            this.redrawJoy();
+            knob.set(nx * clamped, ny * clamped);
+            vec.set((nx * clamped) / this.joyRadius, (ny * clamped) / this.joyRadius);
+            redraw();
         };
-        this.joyZone.on(Node.EventType.TOUCH_START, (e: EventTouch) => {
-            if (this.joyTouchId !== null) return;
-            this.joyTouchId = e.getID();
-            updateStick(e);
-        });
-        this.joyZone.on(Node.EventType.TOUCH_MOVE, (e: EventTouch) => {
-            if (e.getID() !== this.joyTouchId) return;
-            updateStick(e);
-        });
-        const endJoy = (e: EventTouch) => {
-            if (e.getID() !== this.joyTouchId) return;
-            this.joyTouchId = null;
-            this.joyKnob.set(0, 0);
-            this.stickVec.set(0, 0);
-            this.redrawJoy();
-        };
-        this.joyZone.on(Node.EventType.TOUCH_END, endJoy);
-        this.joyZone.on(Node.EventType.TOUCH_CANCEL, endJoy);
-
-        // 2. 分体双操：左手前进/倒车
-        const updateSplitMove = (e: EventTouch) => {
-            const uiPos = e.getUILocation();
-            const ut = this.movePad.getComponent(UITransform);
-            if (!ut) return;
-            const local = ut.convertToNodeSpaceAR({ x: uiPos.x, y: uiPos.y, z: 0 } as any);
-            if (Math.abs(local.y) < 12) this.splitMoveVal = 0;
-            else this.splitMoveVal = Math.max(-1, Math.min(1, local.y / 68));
-            this.redrawMovePad();
-        };
-        this.movePad.on(Node.EventType.TOUCH_START, (e: EventTouch) => {
+        zone.on(Node.EventType.TOUCH_START, (e: EventTouch) => {
             e.propagationStopped = true;
-            if (this.moveTouchId !== null) return;
-            this.moveTouchId = e.getID();
-            updateSplitMove(e);
+            if (getId() !== null) return;
+            setId(e.getID());
+            update(e);
         });
-        this.movePad.on(Node.EventType.TOUCH_MOVE, (e: EventTouch) => {
-            if (e.getID() !== this.moveTouchId) return;
-            updateSplitMove(e);
+        zone.on(Node.EventType.TOUCH_MOVE, (e: EventTouch) => {
+            if (e.getID() !== getId()) return;
+            update(e);
         });
-        const endMove = (e: EventTouch) => {
-            if (e.getID() !== this.moveTouchId) return;
-            this.moveTouchId = null;
-            this.splitMoveVal = 0;
-            this.redrawMovePad();
+        const end = (e: EventTouch) => {
+            if (e.getID() !== getId()) return;
+            setId(null);
+            knob.set(0, 0);
+            vec.set(0, 0);
+            redraw();
         };
-        this.movePad.on(Node.EventType.TOUCH_END, endMove);
-        this.movePad.on(Node.EventType.TOUCH_CANCEL, endMove);
+        zone.on(Node.EventType.TOUCH_END, end);
+        zone.on(Node.EventType.TOUCH_CANCEL, end);
+    }
 
-        // 3. 分体双操：右手左右旋转
-        const updateSplitTurn = (e: EventTouch) => {
-            const uiPos = e.getUILocation();
-            const ut = this.turnPad.getComponent(UITransform);
-            if (!ut) return;
-            const local = ut.convertToNodeSpaceAR({ x: uiPos.x, y: uiPos.y, z: 0 } as any);
-            if (Math.abs(local.x) < 12) this.splitTurnVal = 0;
-            else this.splitTurnVal = Math.max(-1, Math.min(1, local.x / 72));
-            this.redrawTurnPad();
-        };
-        this.turnPad.on(Node.EventType.TOUCH_START, (e: EventTouch) => {
-            e.propagationStopped = true;
-            if (this.turnTouchId !== null) return;
-            this.turnTouchId = e.getID();
-            updateSplitTurn(e);
-        });
-        this.turnPad.on(Node.EventType.TOUCH_MOVE, (e: EventTouch) => {
-            if (e.getID() !== this.turnTouchId) return;
-            updateSplitTurn(e);
-        });
-        const endTurn = (e: EventTouch) => {
-            if (e.getID() !== this.turnTouchId) return;
-            this.turnTouchId = null;
-            this.splitTurnVal = 0;
-            this.redrawTurnPad();
-        };
-        this.turnPad.on(Node.EventType.TOUCH_END, endTurn);
-        this.turnPad.on(Node.EventType.TOUCH_CANCEL, endTurn);
+    private bindEvents(): void {
+        this.bindStick(
+            this.joyZone,
+            () => this.joyTouchId,
+            (id) => {
+                this.joyTouchId = id;
+            },
+            this.joyKnob,
+            this.stickVec,
+            () => this.redrawJoy(this.joyGfx, this.joyKnob, [30, 41, 59]),
+        );
+        this.bindStick(
+            this.moveJoyZone,
+            () => this.moveTouchId,
+            (id) => {
+                this.moveTouchId = id;
+            },
+            this.moveKnob,
+            this.moveStickVec,
+            () => this.redrawJoy(this.moveJoyGfx, this.moveKnob, [22, 163, 74]),
+        );
+        this.bindStick(
+            this.aimJoyZone,
+            () => this.aimTouchId,
+            (id) => {
+                this.aimTouchId = id;
+            },
+            this.aimKnob,
+            this.aimStickVec,
+            () => this.redrawJoy(this.aimJoyGfx, this.aimKnob, [37, 99, 235]),
+        );
 
-        // 4. 开火键（两套布局复用事件绑定）
         const bindFire = (btn: Node, gfx: Graphics, radius: number) => {
             btn.on(Node.EventType.TOUCH_START, (e: EventTouch) => {
                 e.propagationStopped = true;
@@ -327,72 +319,29 @@ export class TouchControls {
     }
 
     private redrawAll(): void {
-        this.redrawJoy();
-        this.redrawMovePad();
-        this.redrawTurnPad();
+        this.redrawJoy(this.joyGfx, this.joyKnob, [30, 41, 59]);
+        this.redrawJoy(this.moveJoyGfx, this.moveKnob, [22, 163, 74]);
+        this.redrawJoy(this.aimJoyGfx, this.aimKnob, [37, 99, 235]);
         this.redrawFire(this.joyFireGfx, 52, this.fireHeld);
         this.redrawFire(this.splitFireGfx, 50, this.fireHeld);
     }
 
-    private redrawJoy(): void {
-        const g = this.joyGfx;
+    private redrawJoy(g: Graphics, knob: Vec2, accent: [number, number, number]): void {
         g.clear();
-        g.fillColor = new Color(15, 23, 42, 26);
+        g.fillColor = new Color(accent[0], accent[1], accent[2], 24);
         g.circle(0, 0, this.joyRadius);
         g.fill();
-        g.strokeColor = new Color(30, 41, 59, 105);
+        g.strokeColor = new Color(accent[0], accent[1], accent[2], 120);
         g.lineWidth = 2.5;
         g.circle(0, 0, this.joyRadius);
         g.stroke();
 
-        g.fillColor = new Color(30, 41, 59, 175);
-        g.circle(this.joyKnob.x, this.joyKnob.y, 26);
+        g.fillColor = new Color(accent[0], accent[1], accent[2], 185);
+        g.circle(knob.x, knob.y, 25);
         g.fill();
-        g.strokeColor = new Color(255, 255, 255, 220);
+        g.strokeColor = new Color(255, 255, 255, 225);
         g.lineWidth = 2.5;
-        g.circle(this.joyKnob.x, this.joyKnob.y, 26);
-        g.stroke();
-    }
-
-    private redrawMovePad(): void {
-        const g = this.moveGfx;
-        g.clear();
-        // 上半区（前进）
-        g.fillColor = this.splitMoveVal > 0.15 ? new Color(22, 163, 74, 95) : new Color(255, 255, 255, 195);
-        g.roundRect(-54, 6, 108, 98, 16);
-        g.fill();
-        g.strokeColor = new Color(30, 41, 59, 140);
-        g.lineWidth = 2.5;
-        g.roundRect(-54, 6, 108, 98, 16);
-        g.stroke();
-        // 下半区（倒车）
-        g.fillColor = this.splitMoveVal < -0.15 ? new Color(217, 119, 6, 95) : new Color(255, 255, 255, 195);
-        g.roundRect(-54, -104, 108, 98, 16);
-        g.fill();
-        g.strokeColor = new Color(30, 41, 59, 140);
-        g.lineWidth = 2.5;
-        g.roundRect(-54, -104, 108, 98, 16);
-        g.stroke();
-    }
-
-    private redrawTurnPad(): void {
-        const g = this.turnGfx;
-        g.clear();
-        // 左半区（左转）
-        g.fillColor = this.splitTurnVal < -0.15 ? new Color(37, 99, 235, 95) : new Color(255, 255, 255, 195);
-        g.roundRect(-114, -48, 108, 96, 16);
-        g.fill();
-        g.strokeColor = new Color(30, 41, 59, 140);
-        g.lineWidth = 2.5;
-        g.roundRect(-114, -48, 108, 96, 16);
-        g.stroke();
-        // 右半区（右转）
-        g.fillColor = this.splitTurnVal > 0.15 ? new Color(37, 99, 235, 95) : new Color(255, 255, 255, 195);
-        g.roundRect(6, -48, 108, 96, 16);
-        g.fill();
-        g.strokeColor = new Color(30, 41, 59, 140);
-        g.lineWidth = 2.5;
-        g.roundRect(6, -48, 108, 96, 16);
+        g.circle(knob.x, knob.y, 25);
         g.stroke();
     }
 

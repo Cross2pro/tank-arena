@@ -217,12 +217,30 @@ export class TankArenaEngine {
                 tank.angle = normalizeAngle(tank.angle + turnCmd * TANK_STATS.turnSpeed * tank.buff.turnMul * dt);
             }
 
-            const speed =
-                (moveCmd >= 0 ? moveCmd * TANK_STATS.forwardSpeed : moveCmd * TANK_STATS.reverseSpeed) * tank.buff.speedMul;
             const prevX = tank.x;
             const prevY = tank.y;
-            const nextX = tank.x + Math.cos(tank.angle) * speed * dt;
-            const nextY = tank.y + Math.sin(tank.angle) * speed * dt;
+            let nextX = prevX;
+            let nextY = prevY;
+            const hasVecMove =
+                (typeof inp.moveX === 'number' && Number.isFinite(inp.moveX)) ||
+                (typeof inp.moveY === 'number' && Number.isFinite(inp.moveY));
+            if (hasVecMove) {
+                let mx = Number.isFinite(inp.moveX) ? (inp.moveX as number) : 0;
+                let my = Number.isFinite(inp.moveY) ? (inp.moveY as number) : 0;
+                const mag = Math.hypot(mx, my);
+                if (mag > 1) {
+                    mx /= mag;
+                    my /= mag;
+                }
+                const maxSpd = TANK_STATS.forwardSpeed * tank.buff.speedMul;
+                nextX = prevX + mx * maxSpd * dt;
+                nextY = prevY + my * maxSpd * dt;
+            } else {
+                const speed =
+                    (moveCmd >= 0 ? moveCmd * TANK_STATS.forwardSpeed : moveCmd * TANK_STATS.reverseSpeed) * tank.buff.speedMul;
+                nextX = prevX + Math.cos(tank.angle) * speed * dt;
+                nextY = prevY + Math.sin(tank.angle) * speed * dt;
+            }
 
             const resolved = resolveCircleMazeCollision(nextX, nextY, TANK_STATS.radius, this.maze);
             tank.x = resolved.x;

@@ -180,6 +180,20 @@ suite.test('玩家自定义强化属性（多血量护甲、移速、转速、�
     const targetAng = -Math.PI * 0.75;
     engine.step(ARENA_DEFAULTS.fixedDt, { 0: { move: 0, turn: 0, fire: false, aimAngle: targetAng } });
     assert.ok(Math.abs(engine.tanks[0].angle - targetAng) < 1e-6, '单帧内应立即指向 aimAngle');
+
+    // 6. 双摇杆左移(moveX/moveY)与右方向(aimAngle)完全解耦，且斜向向量做单位圆限幅不超速
+    engine.maze.walls = [];
+    engine.updateTankBuff(0, { maxHp: 1, speedMul: 1.0, turnMul: 1.0, fireRateMul: 1.0, bulletSpeedMul: 1.0, maxBullets: 5 });
+    const t0 = engine.tanks[0];
+    t0.x = 300; t0.y = 300; t0.angle = 0;
+    engine.step(ARENA_DEFAULTS.fixedDt, { 0: { move: 0, turn: 0, fire: false, moveX: 0, moveY: -1, aimAngle: 0 } });
+    assert.ok(t0.y < 300 && Math.abs(t0.x - 300) < 1e-6, '左摇杆向上移动时应纯沿 Y 轴移动');
+    assert.ok(Math.abs(t0.angle) < 1e-6, '右摇杆朝右瞄准时移动不应破坏朝向');
+    const sx = t0.x, sy = t0.y;
+    engine.step(ARENA_DEFAULTS.fixedDt, { 0: { move: 0, turn: 0, fire: false, moveX: 1, moveY: 1, aimAngle: Math.PI } });
+    const stepDist = Math.hypot(t0.x - sx, t0.y - sy);
+    const maxStep = TANK_STATS.forwardSpeed * ARENA_DEFAULTS.fixedDt;
+    assert.ok(Math.abs(stepDist - maxStep) < 1e-4, `双摇杆斜向速度应单位圆限幅，期望 ${maxStep.toFixed(4)} 实测 ${stepDist.toFixed(4)}`);
 });
 
 if (isDirectMain(import.meta.url)) await runStandalone(suite);

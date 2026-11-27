@@ -299,7 +299,7 @@ export class GameApp extends Component {
 
     private getTouchBtnLabel(): string {
         if (!this.showTouchPad) return '触屏操控: 关';
-        return this.touchLayout === 'split' ? '触屏: 左移+右转射' : '触屏: 虚拟摇杆';
+        return this.touchLayout === 'split' ? '触屏: 双摇杆(左移右瞄)' : '触屏: 单摇杆';
     }
 
     private toggleAIDebug(): void {
@@ -610,7 +610,7 @@ export class GameApp extends Component {
         addStepper(
             '按钮操控模式',
             -118,
-            () => (this.touchCfg.mode === 'split' ? '左移+右转射' : '单摇杆'),
+            () => (this.touchCfg.mode === 'split' ? '双摇杆(左移右瞄)' : '单摇杆'),
             () => {
                 this.touchCfg.mode = this.touchCfg.mode === 'split' ? 'joystick' : 'split';
                 this.touchLayout = this.touchCfg.mode;
@@ -752,14 +752,18 @@ export class GameApp extends Component {
         this.keyFireQueued = false;
 
         let aimAngle: number | undefined;
+        let moveX: number | undefined;
+        let moveY: number | undefined;
         if (this.showTouchPad && move === 0 && turn === 0) {
             const touchIn = this.touchControls.sampleInput(tankAngle);
             move = touchIn.move;
             turn = touchIn.turn;
             fire = fire || touchIn.fire;
             aimAngle = touchIn.aimAngle;
+            moveX = touchIn.moveX;
+            moveY = touchIn.moveY;
         }
-        return { move, turn, fire, aimAngle };
+        return { move, turn, fire, aimAngle, moveX, moveY };
     }
 
     protected update(dt: number): void {
