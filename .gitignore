@@ -1,0 +1,11 @@
+.DS_Store
+**/.DS_Store
+node_modules/
+cocos/library/
+cocos/temp/
+cocos/local/
+cocos/build/
+cocos/build_release/
+cocos/profiles/v2/packages/preview.json
+cocos/profiles/v2/packages/scene.json
+cocos/profiles/v2/packages/server.json

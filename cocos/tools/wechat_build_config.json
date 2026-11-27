@@ -1,0 +1,32 @@
+{
+  "name": "坦克对战",
+  "outputName": "wechatgame",
+  "platform": "wechatgame",
+  "buildPath": "project://build_release",
+  "debug": false,
+  "md5Cache": false,
+  "skipCompressTexture": false,
+  "sourceMaps": false,
+  "mainBundleCompressionType": "merge_dep",
+  "mainBundleIsRemote": false,
+  "startSceneAssetBundle": false,
+  "useSplashScreen": true,
+  "packAutoAtlas": true,
+  "startScene": "9b4c2d10-8e3f-4a12-9c77-5d6e4f3a2b1c",
+  "scenes": [
+    {
+      "url": "db://assets/main.scene",
+      "uuid": "9b4c2d10-8e3f-4a12-9c77-5d6e4f3a2b1c"
+    }
+  ],
+  "packages": {
+    "wechatgame": {
+      "orientation": "landscape",
+      "appid": "touristappid",
+      "separateEngine": false,
+      "highPerformanceMode": false,
+      "buildOpenDataContextTemplate": "",
+      "wasmSubpackage": false
+    }
+  }
+}

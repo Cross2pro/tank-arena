@@ -1,0 +1,19 @@
+{
+  "name": "坦克对战",
+  "uuid": "a1b2c3d4-7e8f-4a9b-8c1d-2e3f4a5b6c7d",
+  "creator": {
+    "version": "3.8.8"
+  },
+  "scripts": {
+    "test": "node tools/test/run_all.mjs",
+    "test:sim": "node tools/playground/sim.mjs --rounds 40 --assert",
+    "test:all": "node tools/test/run_all.mjs && node tools/playground/sim.mjs --rounds 40 --assert",
+    "playground": "node tools/playground/web_lab.mjs",
+    "build:web": "node tools/build_web.mjs",
+    "train:rl": "node tools/ml/train_rl.mjs",
+    "release": "node tools/release/release.mjs",
+    "release:check": "node tools/release/release.mjs --check",
+    "release:patch": "node tools/release/release.mjs --bump patch",
+    "release:minor": "node tools/release/release.mjs --bump minor"
+  }
+}
