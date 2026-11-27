@@ -751,13 +751,15 @@ export class GameApp extends Component {
             this.keys.has(KeyCode.ENTER);
         this.keyFireQueued = false;
 
+        let aimAngle: number | undefined;
         if (this.showTouchPad && move === 0 && turn === 0) {
             const touchIn = this.touchControls.sampleInput(tankAngle);
             move = touchIn.move;
             turn = touchIn.turn;
             fire = fire || touchIn.fire;
+            aimAngle = touchIn.aimAngle;
         }
-        return { move, turn, fire };
+        return { move, turn, fire, aimAngle };
     }
 
     protected update(dt: number): void {

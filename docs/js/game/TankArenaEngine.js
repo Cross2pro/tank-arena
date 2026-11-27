@@ -170,7 +170,12 @@ export class TankArenaEngine {
             const inp = inputs[tank.id] || EMPTY_INPUT;
             const moveCmd = Math.max(-1, Math.min(1, Number.isFinite(inp.move) ? inp.move : 0));
             const turnCmd = Math.max(-1, Math.min(1, Number.isFinite(inp.turn) ? inp.turn : 0));
-            tank.angle = normalizeAngle(tank.angle + turnCmd * TANK_STATS.turnSpeed * tank.buff.turnMul * dt);
+            if (typeof inp.aimAngle === 'number' && Number.isFinite(inp.aimAngle)) {
+                tank.angle = normalizeAngle(inp.aimAngle);
+            }
+            else {
+                tank.angle = normalizeAngle(tank.angle + turnCmd * TANK_STATS.turnSpeed * tank.buff.turnMul * dt);
+            }
             const speed = (moveCmd >= 0 ? moveCmd * TANK_STATS.forwardSpeed : moveCmd * TANK_STATS.reverseSpeed) * tank.buff.speedMul;
             const prevX = tank.x;
             const prevY = tank.y;

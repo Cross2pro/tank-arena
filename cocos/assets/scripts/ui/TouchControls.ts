@@ -190,7 +190,7 @@ export class TouchControls {
         this.redrawAll();
     }
 
-    public sampleInput(tankAngleWorld: number): TankInput {
+    public sampleInput(_tankAngleWorld: number): TankInput {
         const fire = this.fireHeld || this.fireQueued;
         this.fireQueued = false;
 
@@ -203,20 +203,13 @@ export class TouchControls {
         }
 
         const mag = Math.hypot(this.stickVec.x, this.stickVec.y);
-        if (mag < 0.16) {
+        if (mag < 0.14) {
             return { move: 0, turn: 0, fire };
         }
-        const targetAngle = Math.atan2(-this.stickVec.y, this.stickVec.x);
-        const diff = normalizeAngle(targetAngle - tankAngleWorld);
-        const turn = Math.abs(diff) < 0.08 ? 0 : Math.max(-1, Math.min(1, diff * 2.4));
-
-        let move = 0;
-        if (Math.abs(diff) < 1.1) {
-            move = Math.min(1, mag * 1.15) * Math.max(0.25, Math.cos(diff));
-        } else if (Math.abs(diff) > 2.35 && mag < 0.72) {
-            move = -0.7;
-        }
-        return { move, turn, fire };
+        // 指哪打哪：摇杆立即瞬转至所指方向（轻推 0.14~0.22 原地精准瞄准，继续推即全速前进）
+        const aimAngle = Math.atan2(-this.stickVec.y, this.stickVec.x);
+        const move = mag < 0.22 ? 0 : Math.min(1, (mag - 0.18) / 0.65);
+        return { move, turn: 0, fire, aimAngle };
     }
 
     private bindEvents(): void {

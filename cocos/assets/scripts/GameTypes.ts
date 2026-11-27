@@ -65,6 +65,8 @@ export interface TankInput {
     turn: number;
     /** 是否请求开火 */
     fire: boolean;
+    /** 可选：虚拟摇杆直接指定目标朝向（弧度），提供时立即瞬转指向该方向（指哪打哪） */
+    aimAngle?: number;
 }
 
 export const EMPTY_INPUT: Readonly<TankInput> = Object.freeze({ move: 0, turn: 0, fire: false });

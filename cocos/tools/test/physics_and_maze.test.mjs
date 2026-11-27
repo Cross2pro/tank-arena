@@ -174,6 +174,12 @@ suite.test('玩家自定义强化属性（多血量护甲、移速、转速、�
     assert.equal(engine.tanks[0].maxHp, 5);
     assert.equal(engine.tanks[0].hp, 5);
     assert.equal(engine.tanks[0].buff.speedMul, 1.8);
+
+    // 5. 摇杆 aimAngle 立即瞬转（指哪打哪，无转向速度延迟）
+    engine.tanks[0].angle = 0;
+    const targetAng = -Math.PI * 0.75;
+    engine.step(ARENA_DEFAULTS.fixedDt, { 0: { move: 0, turn: 0, fire: false, aimAngle: targetAng } });
+    assert.ok(Math.abs(engine.tanks[0].angle - targetAng) < 1e-6, '单帧内应立即指向 aimAngle');
 });
 
 if (isDirectMain(import.meta.url)) await runStandalone(suite);
