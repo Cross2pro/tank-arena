@@ -46,6 +46,14 @@ export const ARENA_DEFAULTS = Object.freeze({
     targetScore: 5,
 });
 export const EMPTY_INPUT = Object.freeze({ move: 0, turn: 0, fire: false });
+export const DEFAULT_TANK_BUFF = Object.freeze({
+    maxHp: 1,
+    speedMul: 1.0,
+    turnMul: 1.0,
+    fireRateMul: 1.0,
+    bulletSpeedMul: 1.0,
+    maxBullets: TANK_STATS.maxActiveBullets,
+});
 export const DEFAULT_SLOTS = [
     { id: 0, name: '你 (红鹰)', color: [220, 38, 38], hex: '#DC2626', controller: 'human', difficulty: 'master' },
     { id: 1, name: '绿影 AI', color: [22, 163, 74], hex: '#16A34A', controller: 'ai', difficulty: 'master' },

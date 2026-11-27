@@ -26,7 +26,9 @@ import {
     APP_VERSION,
     ARENA_DEFAULTS,
     DEFAULT_SLOTS,
+    DEFAULT_TANK_BUFF,
     EMPTY_INPUT,
+    TankBuffConfig,
     TankInput,
     TankSlotConfig,
 } from './GameTypes';
@@ -38,7 +40,7 @@ import { TacticalAIController } from './game/TacticalAI';
 import { TankArenaEngine } from './game/TankArenaEngine';
 import { TutorialManager } from './game/TutorialManager';
 import { ArenaRenderer } from './render/ArenaRenderer';
-import { TouchControls, TouchLayoutMode } from './ui/TouchControls';
+import { DEFAULT_TOUCH_LAYOUT, TouchControls, TouchLayoutConfig, TouchLayoutMode } from './ui/TouchControls';
 import { SimpleButton, UI_PAL, c3, drawCard, mkButton, mkLabel, mkNode } from './ui/UiKit';
 
 const { ccclass } = _decorator;
@@ -63,6 +65,8 @@ export class GameApp extends Component {
     private showAIDebug = false;
     private showTouchPad = false;
     private touchLayout: TouchLayoutMode = 'joystick';
+    private touchCfg: TouchLayoutConfig = { ...DEFAULT_TOUCH_LAYOUT };
+    private playerBuff: TankBuffConfig = { ...DEFAULT_TANK_BUFF };
 
     // 仿真与控制器
     private engine: TankArenaEngine | null = null;
@@ -104,9 +108,11 @@ export class GameApp extends Component {
         this.showTouchPad = this.metrics.isTouchDevice;
         const savedLayout = StorageService.inst.getString('touch_layout', 'joystick');
         this.touchLayout = savedLayout === 'split' ? 'split' : 'joystick';
+        this.loadSavedSettings();
 
         this.hudRoot = mkNode('HudRoot', this.node, this.metrics.W, this.metrics.H, 0, 0);
         this.touchControls = new TouchControls(this.node, this.metrics.W, this.metrics.H, this.touchLayout);
+        this.touchControls.applyConfig(this.touchCfg);
         this.overlayRoot = mkNode('OverlayRoot', this.node, this.metrics.W, this.metrics.H, 0, 0);
 
         this.buildHud();
@@ -345,6 +351,32 @@ export class GameApp extends Component {
         this.syncTouchVisibility();
     }
 
+    private loadSavedSettings(): void {
+        try {
+            const rawBuff = StorageService.inst.getString('player_buff', '');
+            if (rawBuff) this.playerBuff = { ...DEFAULT_TANK_BUFF, ...JSON.parse(rawBuff) };
+        } catch {
+            this.playerBuff = { ...DEFAULT_TANK_BUFF };
+        }
+        try {
+            const rawTouch = StorageService.inst.getString('touch_cfg', '');
+            if (rawTouch) {
+                this.touchCfg = { ...DEFAULT_TOUCH_LAYOUT, ...JSON.parse(rawTouch) };
+                this.touchLayout = this.touchCfg.mode;
+            } else {
+                this.touchCfg = { ...DEFAULT_TOUCH_LAYOUT, mode: this.touchLayout };
+            }
+        } catch {
+            this.touchCfg = { ...DEFAULT_TOUCH_LAYOUT, mode: this.touchLayout };
+        }
+    }
+
+    private saveSettings(): void {
+        StorageService.inst.setString('player_buff', JSON.stringify(this.playerBuff));
+        StorageService.inst.setString('touch_cfg', JSON.stringify(this.touchCfg));
+        StorageService.inst.setString('touch_layout', this.touchCfg.mode);
+    }
+
     private startArenaMatch(mode: 'battle' | 'spectate'): void {
         this.clearOverlay();
         this.mode = mode;
@@ -354,6 +386,7 @@ export class GameApp extends Component {
             name: mode === 'spectate' && s.id === 0 ? '红鹰 AI' : s.name,
             controller: mode === 'battle' && s.id === 0 ? 'human' : 'ai',
             difficulty: this.difficulty,
+            buff: mode === 'battle' && s.id === 0 ? { ...this.playerBuff } : undefined,
         }));
         this.initMatch(slots, ARENA_DEFAULTS.targetScore);
         this.hudRoot.active = true;
@@ -482,13 +515,13 @@ export class GameApp extends Component {
         );
         mkButton(
             panel,
-            '联机房间（架构已就绪）',
+            '属性强化 & 按键设置',
             202,
             44,
             109,
             -152,
-            () => this.openOnlinePreviewModal(),
-            { fill: UI_PAL.slateBtn, textColor: UI_PAL.sub, border: UI_PAL.border, fontSize: 16 },
+            () => this.openCustomizeModal(),
+            { fill: UI_PAL.slateBtn, textColor: UI_PAL.dark, border: UI_PAL.amber, fontSize: 15 },
         );
 
         mkLabel(
@@ -500,6 +533,109 @@ export class GameApp extends Component {
             -218,
             { maxW: 510 },
         );
+    }
+
+    private openCustomizeModal(): void {
+        this.clearOverlay();
+        const W = this.metrics.W;
+        const H = this.metrics.H;
+        const mask = mkNode('CustomMask', this.overlayRoot, W, H, 0, 0);
+        mask.addComponent(BlockInputEvents);
+        const mg = mask.addComponent(Graphics);
+        mg.fillColor = c3([15, 23, 42], 125);
+        mg.rect(-W * 0.5, -H * 0.5, W, H);
+        mg.fill();
+
+        const card = mkNode('CustomCard', this.overlayRoot, 560, 480, 0, 0);
+        drawCard(card.addComponent(Graphics), 560, 480, UI_PAL.card, UI_PAL.dark, 16);
+
+        mkLabel(card, '玩家属性强化 & 触屏布局设置', 23, UI_PAL.dark, 0, 198, { bold: true });
+
+        const addStepper = (labelText: string, y: number, getVal: () => string, onDec: () => void, onInc: () => void) => {
+            mkLabel(card, labelText, 16, UI_PAL.dark, -155, y, { bold: true, align: 'left', maxW: 200 });
+            const valLb = mkLabel(card, getVal(), 17, UI_PAL.red, 92, y, { bold: true, maxW: 90 });
+            mkButton(card, '−', 44, 34, 22, y, () => {
+                onDec();
+                valLb.string = getVal();
+                this.saveSettings();
+            }, { fill: UI_PAL.slateBtn, textColor: UI_PAL.dark, border: UI_PAL.border, fontSize: 20 });
+            mkButton(card, '+', 44, 34, 162, y, () => {
+                onInc();
+                valLb.string = getVal();
+                this.saveSettings();
+            }, { fill: UI_PAL.slateBtn, textColor: UI_PAL.dark, border: UI_PAL.border, fontSize: 20 });
+        };
+
+        addStepper(
+            '额外生命（命中几次死）',
+            132,
+            () => `${this.playerBuff.maxHp} 血`,
+            () => { this.playerBuff.maxHp = Math.max(1, this.playerBuff.maxHp - 1); },
+            () => { this.playerBuff.maxHp = Math.min(5, this.playerBuff.maxHp + 1); },
+        );
+        addStepper(
+            '移动速度倍率',
+            84,
+            () => `${this.playerBuff.speedMul.toFixed(1)}x`,
+            () => { this.playerBuff.speedMul = Math.max(1.0, Number((this.playerBuff.speedMul - 0.1).toFixed(1))); },
+            () => { this.playerBuff.speedMul = Math.min(1.8, Number((this.playerBuff.speedMul + 0.1).toFixed(1))); },
+        );
+        addStepper(
+            '旋转速度倍率',
+            36,
+            () => `${this.playerBuff.turnMul.toFixed(1)}x`,
+            () => { this.playerBuff.turnMul = Math.max(1.0, Number((this.playerBuff.turnMul - 0.1).toFixed(1))); },
+            () => { this.playerBuff.turnMul = Math.min(2.0, Number((this.playerBuff.turnMul + 0.1).toFixed(1))); },
+        );
+        addStepper(
+            '射速 / 装弹倍率',
+            -12,
+            () => `${this.playerBuff.fireRateMul.toFixed(1)}x`,
+            () => { this.playerBuff.fireRateMul = Math.max(1.0, Number((this.playerBuff.fireRateMul - 0.2).toFixed(1))); },
+            () => { this.playerBuff.fireRateMul = Math.min(2.0, Number((this.playerBuff.fireRateMul + 0.2).toFixed(1))); },
+        );
+        addStepper(
+            '触屏按钮缩放',
+            -68,
+            () => `${Math.round(this.touchCfg.scale * 100)}%`,
+            () => {
+                this.touchCfg.scale = Math.max(0.75, Number((this.touchCfg.scale - 0.1).toFixed(2)));
+                this.touchControls.applyConfig(this.touchCfg);
+            },
+            () => {
+                this.touchCfg.scale = Math.min(1.35, Number((this.touchCfg.scale + 0.1).toFixed(2)));
+                this.touchControls.applyConfig(this.touchCfg);
+            },
+        );
+        addStepper(
+            '按钮操控模式',
+            -118,
+            () => (this.touchCfg.mode === 'split' ? '左移+右转射' : '单摇杆'),
+            () => {
+                this.touchCfg.mode = this.touchCfg.mode === 'split' ? 'joystick' : 'split';
+                this.touchLayout = this.touchCfg.mode;
+                this.touchControls.applyConfig(this.touchCfg);
+            },
+            () => {
+                this.touchCfg.mode = this.touchCfg.mode === 'split' ? 'joystick' : 'split';
+                this.touchLayout = this.touchCfg.mode;
+                this.touchControls.applyConfig(this.touchCfg);
+            },
+        );
+
+        mkButton(card, '恢复公平默认', 168, 42, -104, -188, () => {
+            this.playerBuff = { ...DEFAULT_TANK_BUFF };
+            this.touchCfg = { ...DEFAULT_TOUCH_LAYOUT };
+            this.touchLayout = this.touchCfg.mode;
+            this.touchControls.applyConfig(this.touchCfg);
+            this.saveSettings();
+            this.openCustomizeModal();
+        }, { fill: UI_PAL.slateBtn, textColor: UI_PAL.dark, border: UI_PAL.border, fontSize: 16 });
+
+        mkButton(card, '保存并返回', 168, 42, 104, -188, () => {
+            this.saveSettings();
+            this.openLobby();
+        }, { fill: UI_PAL.dark, textColor: [255, 255, 255], fontSize: 16 });
     }
 
     private openOnlinePreviewModal(): void {
@@ -699,6 +835,7 @@ export class GameApp extends Component {
         for (const ev of events) {
             if (ev.type === 'fire') AudioService.inst.playFire();
             else if (ev.type === 'bounce') AudioService.inst.playBounce();
+            else if (ev.type === 'armor_hit') AudioService.inst.playArmorHit();
             else if (ev.type === 'kill' || ev.type === 'dummy_hit') AudioService.inst.playExplosion();
             else if (ev.type === 'waypoint' || ev.type === 'round_end' || ev.type === 'match_end') AudioService.inst.playChime();
         }

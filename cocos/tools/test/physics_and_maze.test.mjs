@@ -85,4 +85,95 @@ suite.test('同种子同输入帧双引擎仿真哈希 100% 确定性一致', ()
     assert.equal(e1.computeStateHash(), e2.computeStateHash(), '锁步仿真必须 100% 确定性一致');
 });
 
+suite.test('玩家自定义强化属性（多血量护甲、移速、转速、射速、弹速、弹容）精准生效且不污染 AI', () => {
+    const slots = [
+        {
+            ...DEFAULT_SLOTS[0],
+            buff: {
+                maxHp: 3,
+                speedMul: 1.5,
+                turnMul: 1.6,
+                fireRateMul: 2.0,
+                bulletSpeedMul: 1.4,
+                maxBullets: 8,
+            },
+        },
+        { ...DEFAULT_SLOTS[1] },
+    ];
+    const engine = new TankArenaEngine({ seed: 2026, slots });
+    engine.maze.walls = [];
+    const p0 = engine.tanks[0];
+    const p1 = engine.tanks[1];
+    assert.equal(p0.hp, 3);
+    assert.equal(p0.maxHp, 3);
+    assert.equal(p1.hp, 1);
+    assert.equal(p1.maxHp, 1);
+
+    // 1. 移速与转速倍率验证
+    p0.x = 200; p0.y = 200; p0.angle = 0;
+    p1.x = 200; p1.y = 320; p1.angle = 0;
+    for (let i = 0; i < 20; i++) {
+        engine.step(ARENA_DEFAULTS.fixedDt, {
+            0: { move: 1, turn: 1, fire: false },
+            1: { move: 1, turn: 1, fire: false },
+        });
+    }
+    const ratioAng = p0.angle / p1.angle;
+    assert.ok(Math.abs(ratioAng - 1.6) < 0.02, `转向倍率应为 1.6x，实测 ${ratioAng.toFixed(3)}`);
+
+    // 2. 弹速与射速、最大弹容验证
+    p0.x = 120; p0.y = 200; p0.angle = 0; p0.fireCooldown = 0;
+    p1.x = 120; p1.y = 420; p1.angle = 0; p1.fireCooldown = 0;
+    engine.step(ARENA_DEFAULTS.fixedDt, {
+        0: { move: 0, turn: 0, fire: true },
+        1: { move: 0, turn: 0, fire: true },
+    });
+    const b0 = engine.bullets.find((b) => b.ownerId === 0);
+    const b1 = engine.bullets.find((b) => b.ownerId === 1);
+    assert.ok(b0 && b1);
+    assert.ok(Math.abs(Math.hypot(b0.vx, b0.vy) / Math.hypot(b1.vx, b1.vy) - 1.4) < 0.02, '弹速倍率应为 1.4x');
+    assert.ok(p0.fireCooldown < p1.fireCooldown * 0.55, '射速 2.0x 时冷却应减半');
+
+    // 3. 多血量护甲与短暂无敌帧验证：3 血需要承受 3 次命中才阵亡
+    engine.bullets = [];
+    p0.x = 400; p0.y = 260; p0.angle = Math.PI;
+    p1.x = 300; p1.y = 260; p1.angle = 0; p1.fireCooldown = 0;
+
+    // 第一次命中：扣 1 血（3 -> 2），触发 armor_hit 且存活
+    engine.step(ARENA_DEFAULTS.fixedDt, { 1: { move: 0, turn: 0, fire: true } });
+    let gotArmorHit1 = false;
+    for (let i = 0; i < 40; i++) {
+        engine.step(ARENA_DEFAULTS.fixedDt, {});
+        for (const ev of engine.drainEvents()) {
+            if (ev.type === 'armor_hit' && ev.tankId === 0) gotArmorHit1 = true;
+        }
+        if (gotArmorHit1) break;
+    }
+    assert.equal(gotArmorHit1, true, '第 1 次命中应触发护甲受击事件');
+    assert.equal(p0.alive, true, '3 血坦克被命中 1 次不应死亡');
+    assert.equal(p0.hp, 2);
+
+    // 等无敌时间过去后再命中 2 次
+    for (let i = 0; i < 30; i++) engine.step(ARENA_DEFAULTS.fixedDt, {});
+    p1.fireCooldown = 0;
+    engine.step(ARENA_DEFAULTS.fixedDt, { 1: { move: 0, turn: 0, fire: true } });
+    for (let i = 0; i < 40 && p0.hp === 2; i++) engine.step(ARENA_DEFAULTS.fixedDt, {});
+    assert.equal(p0.alive, true);
+    assert.equal(p0.hp, 1);
+
+    for (let i = 0; i < 30; i++) engine.step(ARENA_DEFAULTS.fixedDt, {});
+    p1.fireCooldown = 0;
+    engine.step(ARENA_DEFAULTS.fixedDt, { 1: { move: 0, turn: 0, fire: true } });
+    for (let i = 0; i < 40 && p0.alive; i++) engine.step(ARENA_DEFAULTS.fixedDt, {});
+    assert.equal(p0.alive, false, '第 3 次命中后应阵亡');
+    assert.equal(p0.hp, 0);
+
+    // 4. 动态更新 updateTankBuff 生效
+    engine.startRound(2);
+    engine.updateTankBuff(0, { maxHp: 5, speedMul: 1.8 });
+    assert.equal(engine.tanks[0].maxHp, 5);
+    assert.equal(engine.tanks[0].hp, 5);
+    assert.equal(engine.tanks[0].buff.speedMul, 1.8);
+});
+
 if (isDirectMain(import.meta.url)) await runStandalone(suite);

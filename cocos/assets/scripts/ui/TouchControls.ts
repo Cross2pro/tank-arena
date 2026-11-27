@@ -10,16 +10,39 @@
  *
  * 公平性约束：两种布局均只输出标准 TankInput { move, turn, fire }，严格受 TANK_STATS 约束。
  */
-import { Color, EventTouch, Graphics, Node, UITransform, Vec2 } from 'cc';
+import { Color, EventTouch, Graphics, Node, UITransform, Vec2, Vec3 } from 'cc';
 import { TankInput } from '../GameTypes';
 import { normalizeAngle } from '../game/Ballistics';
 import { mkLabel, mkNode, UI_PAL } from './UiKit';
 
 export type TouchLayoutMode = 'joystick' | 'split';
 
+export interface TouchLayoutConfig {
+    mode: TouchLayoutMode;
+    /** 按钮整体缩放 [0.75..1.35] */
+    scale: number;
+    /** 水平边距偏移（正值往内收，负值靠边） */
+    edgeInsetX: number;
+    /** 底部抬高偏移 (px) */
+    bottomLiftY: number;
+    /** 左右手镜像互换 */
+    mirrored: boolean;
+}
+
+export const DEFAULT_TOUCH_LAYOUT: Readonly<TouchLayoutConfig> = Object.freeze({
+    mode: 'joystick',
+    scale: 1.0,
+    edgeInsetX: 0,
+    bottomLiftY: 0,
+    mirrored: false,
+});
+
 export class TouchControls {
     public readonly root: Node;
     private layoutMode: TouchLayoutMode = 'joystick';
+    private cfg: TouchLayoutConfig = { ...DEFAULT_TOUCH_LAYOUT };
+    private lastScreenW = 1280;
+    private lastScreenH = 720;
 
     // 布局 1：摇杆组
     private joyGroup: Node;
@@ -100,22 +123,52 @@ export class TouchControls {
 
     public setMode(mode: TouchLayoutMode): void {
         this.layoutMode = mode;
+        this.cfg.mode = mode;
         this.reset();
         this.joyGroup.active = mode === 'joystick';
         this.splitGroup.active = mode === 'split';
     }
 
+    public applyConfig(cfg: Partial<TouchLayoutConfig>): void {
+        this.cfg = {
+            ...this.cfg,
+            ...cfg,
+            scale: Math.max(0.75, Math.min(1.35, cfg.scale ?? this.cfg.scale)),
+            edgeInsetX: Math.max(-24, Math.min(120, cfg.edgeInsetX ?? this.cfg.edgeInsetX)),
+            bottomLiftY: Math.max(-16, Math.min(100, cfg.bottomLiftY ?? this.cfg.bottomLiftY)),
+        };
+        this.setMode(this.cfg.mode);
+        this.layout(this.lastScreenW, this.lastScreenH);
+    }
+
     public layout(screenW: number, screenH: number): void {
+        this.lastScreenW = screenW;
+        this.lastScreenH = screenH;
         for (const n of [this.root, this.joyGroup, this.splitGroup]) {
             const ut = n.getComponent(UITransform);
             if (ut) ut.setContentSize(screenW, screenH);
         }
-        this.joyZone.setPosition(-screenW * 0.5 + 132, -screenH * 0.5 + 124, 0);
-        this.joyFireBtn.setPosition(screenW * 0.5 - 110, -screenH * 0.5 + 112, 0);
+        const s = this.cfg.scale;
+        const insetX = this.cfg.edgeInsetX;
+        const liftY = this.cfg.bottomLiftY;
+        const sign = this.cfg.mirrored ? -1 : 1;
 
-        this.movePad.setPosition(-screenW * 0.5 + 94, -screenH * 0.5 + 138, 0);
-        this.turnPad.setPosition(screenW * 0.5 - 148, -screenH * 0.5 + 78, 0);
-        this.splitFireBtn.setPosition(screenW * 0.5 - 98, -screenH * 0.5 + 200, 0);
+        const leftX = (-screenW * 0.5 + 132 + insetX) * sign;
+        const rightX = (screenW * 0.5 - 110 - insetX) * sign;
+        this.joyZone.setPosition(leftX, -screenH * 0.5 + 124 + liftY, 0);
+        this.joyFireBtn.setPosition(rightX, -screenH * 0.5 + 112 + liftY, 0);
+        this.joyZone.setScale(new Vec3(s, s, 1));
+        this.joyFireBtn.setScale(new Vec3(s, s, 1));
+
+        const moveX = (-screenW * 0.5 + 94 + insetX) * sign;
+        const turnX = (screenW * 0.5 - 148 - insetX) * sign;
+        const sFireX = (screenW * 0.5 - 98 - insetX) * sign;
+        this.movePad.setPosition(moveX, -screenH * 0.5 + 138 + liftY, 0);
+        this.turnPad.setPosition(turnX, -screenH * 0.5 + 78 + liftY, 0);
+        this.splitFireBtn.setPosition(sFireX, -screenH * 0.5 + 200 + liftY, 0);
+        this.movePad.setScale(new Vec3(s, s, 1));
+        this.turnPad.setScale(new Vec3(s, s, 1));
+        this.splitFireBtn.setScale(new Vec3(s, s, 1));
     }
 
     public setVisible(visible: boolean): void {

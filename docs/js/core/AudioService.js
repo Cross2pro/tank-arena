@@ -64,6 +64,23 @@ export class AudioService {
         osc.start(now);
         osc.stop(now + 0.055);
     }
+    playArmorHit() {
+        const ctx = this.ensureCtx();
+        if (!ctx)
+            return;
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(420, now);
+        osc.frequency.exponentialRampToValueAtTime(160, now + 0.14);
+        gain.gain.setValueAtTime(0.14, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.16);
+    }
     playExplosion() {
         const ctx = this.ensureCtx();
         if (!ctx)

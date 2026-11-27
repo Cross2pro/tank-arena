@@ -69,6 +69,31 @@ export interface TankInput {
 
 export const EMPTY_INPUT: Readonly<TankInput> = Object.freeze({ move: 0, turn: 0, fire: false });
 
+/** 可选单辆坦克属性强化配置（默认全为 1，保持玩家与 AI 100% 公平同数值） */
+export interface TankBuffConfig {
+    /** 生命值 / 护甲格数（默认 1 = 一击必杀，可调 1~5） */
+    maxHp: number;
+    /** 移动速度倍率（默认 1.0，可调 1.0~1.8） */
+    speedMul: number;
+    /** 旋转角速度倍率（默认 1.0，可调 1.0~2.0） */
+    turnMul: number;
+    /** 射速倍率（默认 1.0，可调 1.0~2.0，越高冷却越短） */
+    fireRateMul: number;
+    /** 炮弹飞行速度倍率（默认 1.0，可调 1.0~1.6） */
+    bulletSpeedMul: number;
+    /** 场上最大同时子弹数（默认 5，可调 5~10） */
+    maxBullets: number;
+}
+
+export const DEFAULT_TANK_BUFF: Readonly<TankBuffConfig> = Object.freeze({
+    maxHp: 1,
+    speedMul: 1.0,
+    turnMul: 1.0,
+    fireRateMul: 1.0,
+    bulletSpeedMul: 1.0,
+    maxBullets: TANK_STATS.maxActiveBullets,
+});
+
 export interface TankSlotConfig {
     id: number;
     name: string;
@@ -76,6 +101,7 @@ export interface TankSlotConfig {
     hex: string;
     controller: ControllerKind;
     difficulty: AIDifficulty;
+    buff?: Partial<TankBuffConfig>;
 }
 
 export const DEFAULT_SLOTS: ReadonlyArray<TankSlotConfig> = [
@@ -122,6 +148,13 @@ export interface TankEntity {
     vx: number;
     vy: number;
     alive: boolean;
+    /** 当前生命值与最大生命值（默认 1/1，开启玩家强化后可承受多次命中） */
+    hp: number;
+    maxHp: number;
+    /** 受击破甲后的短暂无敌保护时间 (s) */
+    hitInvuln: number;
+    /** 生效属性倍率（默认全为 1.0） */
+    buff: TankBuffConfig;
     fireCooldown: number;
     recoil: number;
     /** 存活时长（用于平局判定） */
@@ -187,12 +220,13 @@ export interface ScorchMark {
 }
 
 export interface MatchEvent {
-    type: 'fire' | 'bounce' | 'kill' | 'dummy_hit' | 'waypoint' | 'round_end' | 'match_end';
+    type: 'fire' | 'bounce' | 'armor_hit' | 'kill' | 'dummy_hit' | 'waypoint' | 'round_end' | 'match_end';
     x?: number;
     y?: number;
     tankId?: number;
     killerId?: number;
     isSelfKill?: boolean;
+    hpLeft?: number;
     winnerIds?: number[];
     isDraw?: boolean;
 }

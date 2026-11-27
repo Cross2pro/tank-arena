@@ -307,6 +307,26 @@ export class ArenaRenderer {
         g.lineWidth = Math.max(1.2, 1.5 * s);
         g.circle(cx, cy, 6.8 * s);
         g.stroke();
+
+        // 多生命护甲视觉指示（护盾外圈 + 血格点）
+        if (tank.maxHp > 1) {
+            if (tank.hp > 1 || tank.hitInvuln > 0) {
+                g.strokeColor = col(56, 189, 248, tank.hitInvuln > 0 ? 245 : 165);
+                g.lineWidth = (tank.hitInvuln > 0 ? 3.2 : 2.0) * s;
+                g.circle(cx, cy, (TANK_STATS.radius + 3.8) * s);
+                g.stroke();
+            }
+            const pipW = 5.5 * s;
+            const gap = 2.5 * s;
+            const totalW = tank.maxHp * pipW + (tank.maxHp - 1) * gap;
+            const startX = cx - totalW * 0.5;
+            const pipY = cy + (TANK_STATS.radius + 11) * s;
+            for (let i = 0; i < tank.maxHp; i++) {
+                g.fillColor = i < tank.hp ? col(16, 185, 129, 245) : col(203, 213, 225, 220);
+                g.roundRect(startX + i * (pipW + gap), pipY, pipW, 3.6 * s, 1.5 * s);
+                g.fill();
+            }
+        }
     }
 
     private drawDashedPath(g: Graphics, pts: Array<{ x: number; y: number }>, color: RGB, width: number, alpha: number): void {

@@ -7,7 +7,7 @@
  *  - 经典 Tank Arena 规则：单发致命、反弹子弹可击毁自己、0.85s 同归于尽平局窗口（胜 +1 / 平 +0.5）
  *  - 支持完整状态摘要哈希，为后续联机锁步同步校验打底
  */
-import { ARENA_DEFAULTS, EMPTY_INPUT, TANK_STATS, } from '../GameTypes.js';
+import { ARENA_DEFAULTS, DEFAULT_TANK_BUFF, EMPTY_INPUT, TANK_STATS, } from '../GameTypes.js';
 import { computeSafeMuzzlePos, normalizeAngle, resolveCircleMazeCollision, segmentCircleHitT, sweepBulletAgainstWalls, } from './Ballistics.js';
 import { cellCenter, generateMaze } from './MazeGenerator.js';
 import { Prng } from './Prng.js';
@@ -68,6 +68,15 @@ export class TankArenaEngine {
             const sp = this.maze.spawnCells[idx % this.maze.spawnCells.length];
             const pos = cellCenter(this.maze, sp.col, sp.row);
             const prev = this.tanks.find((t) => t.id === slot.id);
+            const bIn = slot.buff || {};
+            const buff = {
+                maxHp: Math.max(1, Math.min(10, Math.round(bIn.maxHp ?? DEFAULT_TANK_BUFF.maxHp))),
+                speedMul: Math.max(0.5, Math.min(2.5, bIn.speedMul ?? DEFAULT_TANK_BUFF.speedMul)),
+                turnMul: Math.max(0.5, Math.min(2.5, bIn.turnMul ?? DEFAULT_TANK_BUFF.turnMul)),
+                fireRateMul: Math.max(0.5, Math.min(3.0, bIn.fireRateMul ?? DEFAULT_TANK_BUFF.fireRateMul)),
+                bulletSpeedMul: Math.max(0.5, Math.min(2.0, bIn.bulletSpeedMul ?? DEFAULT_TANK_BUFF.bulletSpeedMul)),
+                maxBullets: Math.max(1, Math.min(12, Math.round(bIn.maxBullets ?? DEFAULT_TANK_BUFF.maxBullets))),
+            };
             return {
                 id: slot.id,
                 name: slot.name,
@@ -81,6 +90,10 @@ export class TankArenaEngine {
                 vx: 0,
                 vy: 0,
                 alive: true,
+                hp: buff.maxHp,
+                maxHp: buff.maxHp,
+                hitInvuln: 0,
+                buff,
                 fireCooldown: 0.25,
                 recoil: 0,
                 deathTick: -1,
@@ -100,6 +113,29 @@ export class TankArenaEngine {
         const out = this.pendingEvents;
         this.pendingEvents = [];
         return out;
+    }
+    /** 动态更新指定坦克的属性强化（立即生效于当前局并持续至后续回合） */
+    updateTankBuff(tankId, patch) {
+        const buff = {
+            maxHp: Math.max(1, Math.min(10, Math.round(patch.maxHp ?? DEFAULT_TANK_BUFF.maxHp))),
+            speedMul: Math.max(0.5, Math.min(2.5, patch.speedMul ?? DEFAULT_TANK_BUFF.speedMul)),
+            turnMul: Math.max(0.5, Math.min(2.5, patch.turnMul ?? DEFAULT_TANK_BUFF.turnMul)),
+            fireRateMul: Math.max(0.5, Math.min(3.0, patch.fireRateMul ?? DEFAULT_TANK_BUFF.fireRateMul)),
+            bulletSpeedMul: Math.max(0.5, Math.min(2.0, patch.bulletSpeedMul ?? DEFAULT_TANK_BUFF.bulletSpeedMul)),
+            maxBullets: Math.max(1, Math.min(12, Math.round(patch.maxBullets ?? DEFAULT_TANK_BUFF.maxBullets))),
+        };
+        const slot = this.baseConfig.slots.find((s) => s.id === tankId);
+        if (slot)
+            slot.buff = { ...buff };
+        const tank = this.tanks.find((t) => t.id === tankId);
+        if (tank) {
+            const deltaHp = buff.maxHp - tank.maxHp;
+            tank.buff = { ...buff };
+            tank.maxHp = buff.maxHp;
+            if (tank.alive) {
+                tank.hp = Math.max(1, Math.min(buff.maxHp, deltaHp > 0 ? tank.hp + deltaHp : Math.min(tank.hp, buff.maxHp)));
+            }
+        }
     }
     countActiveBulletsFor(tankId) {
         let count = 0;
@@ -134,8 +170,8 @@ export class TankArenaEngine {
             const inp = inputs[tank.id] || EMPTY_INPUT;
             const moveCmd = Math.max(-1, Math.min(1, Number.isFinite(inp.move) ? inp.move : 0));
             const turnCmd = Math.max(-1, Math.min(1, Number.isFinite(inp.turn) ? inp.turn : 0));
-            tank.angle = normalizeAngle(tank.angle + turnCmd * TANK_STATS.turnSpeed * dt);
-            const speed = moveCmd >= 0 ? moveCmd * TANK_STATS.forwardSpeed : moveCmd * TANK_STATS.reverseSpeed;
+            tank.angle = normalizeAngle(tank.angle + turnCmd * TANK_STATS.turnSpeed * tank.buff.turnMul * dt);
+            const speed = (moveCmd >= 0 ? moveCmd * TANK_STATS.forwardSpeed : moveCmd * TANK_STATS.reverseSpeed) * tank.buff.speedMul;
             const prevX = tank.x;
             const prevY = tank.y;
             const nextX = tank.x + Math.cos(tank.angle) * speed * dt;
@@ -149,6 +185,8 @@ export class TankArenaEngine {
                 tank.fireCooldown = Math.max(0, tank.fireCooldown - dt);
             if (tank.recoil > 0)
                 tank.recoil = Math.max(0, tank.recoil - dt * 5.5);
+            if (tank.hitInvuln > 0)
+                tank.hitInvuln = Math.max(0, tank.hitInvuln - dt);
             if (inp.fire && tank.fireCooldown <= 0) {
                 this.tryFire(tank);
             }
@@ -176,11 +214,12 @@ export class TankArenaEngine {
         }
     }
     tryFire(tank) {
-        if (this.countActiveBulletsFor(tank.id) >= TANK_STATS.maxActiveBullets)
+        if (this.countActiveBulletsFor(tank.id) >= tank.buff.maxBullets)
             return;
         const muzzle = computeSafeMuzzlePos(tank.x, tank.y, tank.angle, this.maze);
-        const vx = Math.cos(tank.angle) * TANK_STATS.bulletSpeed;
-        const vy = Math.sin(tank.angle) * TANK_STATS.bulletSpeed;
+        const bSpd = TANK_STATS.bulletSpeed * tank.buff.bulletSpeedMul;
+        const vx = Math.cos(tank.angle) * bSpd;
+        const vy = Math.sin(tank.angle) * bSpd;
         this.bullets.push({
             id: this.nextBulletId++,
             ownerId: tank.id,
@@ -193,7 +232,7 @@ export class TankArenaEngine {
             alive: true,
             trail: [{ x: muzzle.x, y: muzzle.y }],
         });
-        tank.fireCooldown = TANK_STATS.fireCooldown;
+        tank.fireCooldown = TANK_STATS.fireCooldown / tank.buff.fireRateMul;
         tank.recoil = 1;
         tank.shotsFired++;
         this.pendingEvents.push({ type: 'fire', x: muzzle.x, y: muzzle.y, tankId: tank.id });
@@ -292,7 +331,7 @@ export class TankArenaEngine {
                     b.x = b.x + (segEndX - b.x) * bestTankT;
                     b.y = b.y + (segEndY - b.y) * bestTankT;
                     b.alive = false;
-                    this.destroyTank(hitTank, b.ownerId);
+                    this.damageTank(hitTank, b.ownerId);
                     break;
                 }
                 if (hitDummy) {
@@ -340,6 +379,39 @@ export class TankArenaEngine {
         if (this.bullets.length > 40) {
             this.bullets = this.bullets.filter((b) => b.alive);
         }
+    }
+    damageTank(victim, killerId) {
+        if (!victim.alive)
+            return;
+        if (victim.hitInvuln > 0)
+            return;
+        victim.hp = Math.max(0, victim.hp - 1);
+        if (victim.hp > 0) {
+            // 护甲/额外生命抵挡本次命中，触发短暂受击无敌保护与破盾特效
+            victim.hitInvuln = 0.35;
+            this.particles.push({
+                x: victim.x,
+                y: victim.y,
+                vx: 0,
+                vy: 0,
+                life: 0.28,
+                maxLife: 0.28,
+                size: TANK_STATS.radius + 4,
+                color: [56, 189, 248],
+                kind: 'ring',
+            });
+            this.spawnBurst(victim.x, victim.y, [56, 189, 248], 12);
+            this.pendingEvents.push({
+                type: 'armor_hit',
+                x: victim.x,
+                y: victim.y,
+                tankId: victim.id,
+                killerId,
+                hpLeft: victim.hp,
+            });
+            return;
+        }
+        this.destroyTank(victim, killerId);
     }
     destroyTank(victim, killerId) {
         if (!victim.alive)
